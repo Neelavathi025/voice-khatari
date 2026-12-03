@@ -1,0 +1,78 @@
+import { env, pipeline } from "@huggingface/transformers";
+
+env.allowLocalModels = false;
+env.useBrowserCache = true;
+env.useWasmCache = true;
+
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.numThreads = 1;
+}
+
+const DEFAULT_MODEL = "onnx-community/whisper-tiny";
+
+let activeModelId = null;
+let transcriberPromise = null;
+
+function mapLanguageCode(language) {
+  const key = String(language || "").toLowerCase();
+  if (key.startsWith("kn") || key.includes("kannada")) return "kn";
+  if (key.startsWith("hi") || key.includes("hindi")) return "hi";
+  return "en";
+}
+
+async function getTranscriber(modelId = DEFAULT_MODEL) {
+  if (transcriberPromise && activeModelId === modelId) {
+    return transcriberPromise;
+  }
+
+  activeModelId = modelId;
+  env.allowRemoteModels = typeof navigator === "undefined" ? true : navigator.onLine;
+
+  transcriberPromise = pipeline("automatic-speech-recognition", modelId, {
+    dtype: "q8",
+    device: "wasm",
+    progress_callback: (progress) => {
+      self.postMessage({ type: "progress", progress });
+    },
+  }).catch((err) => {
+    transcriberPromise = null;
+    activeModelId = null;
+    throw err;
+  });
+
+  return transcriberPromise;
+}
+
+self.addEventListener("message", async (event) => {
+  const { id, type, audio, language, modelId } = event.data || {};
+
+  try {
+    if (type === "load") {
+      await getTranscriber(modelId || DEFAULT_MODEL);
+      self.postMessage({ id, type: "ready", modelId: modelId || DEFAULT_MODEL });
+      return;
+    }
+
+    if (type === "transcribe") {
+      const transcriber = await getTranscriber(modelId || DEFAULT_MODEL);
+      const langCode = mapLanguageCode(language);
+      const output = await transcriber(audio, {
+        language: langCode,
+        task: "transcribe",
+        chunk_length_s: 30,
+        stride_length_s: 5,
+      });
+      self.postMessage({
+        id,
+        type: "result",
+        text: (output?.text || "").trim(),
+      });
+    }
+  } catch (error) {
+    self.postMessage({
+      id,
+      type: "error",
+      error: error?.message || "Offline speech recognition failed.",
+    });
+  }
+});
