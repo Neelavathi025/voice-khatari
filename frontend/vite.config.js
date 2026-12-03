@@ -82,6 +82,20 @@ export default defineConfig({
                 statuses: [0, 200]
               }
             }
+          },
+          {
+            urlPattern: /\.wasm$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'onnx-wasm-runtime',
+              expiration: {
+                maxEntries: 10,
+                maxAgeSeconds: 60 * 60 * 24 * 365
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
           }
         ]
       },
@@ -90,6 +104,12 @@ export default defineConfig({
       }
     })
   ],
+  worker: {
+    format: 'es'
+  },
+  optimizeDeps: {
+    exclude: ['@huggingface/transformers']
+  },
   server: {
     port: 3000,
     open: true
